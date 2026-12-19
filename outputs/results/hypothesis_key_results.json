@@ -1,0 +1,79 @@
+{
+  "alpha": 0.05,
+  "summary": [
+    {
+      "test": "1. Catch-up of short sleepers",
+      "question": "short vs rest: mean(weekend - weekday)",
+      "outcome": "difference (h)",
+      "estimate": 1.4371292005082479,
+      "ci_lower": 1.2270117201062432,
+      "ci_upper": 1.6472466809102526,
+      "p_value": 2.901338585208634e-10,
+      "significant_at_alpha": true,
+      "note": "short sleepers catch up MORE (reject H0)",
+      "decision": "reject H0"
+    },
+    {
+      "test": "2. ANOVA education (5 levels)",
+      "question": "equal mean weekday sleep across education",
+      "outcome": "design-based F",
+      "estimate": 2.591471357932268,
+      "ci_lower": NaN,
+      "ci_upper": NaN,
+      "p_value": 0.0901894902088643,
+      "significant_at_alpha": false,
+      "note": "classical eta^2 = 0.0146",
+      "decision": "fail to reject H0"
+    },
+    {
+      "test": "3. Sleep as cheap leisure (savings)",
+      "question": "no-savings vs savings",
+      "outcome": "E1 catch-up (weekend - weekday)",
+      "estimate": 0.2953702477246869,
+      "ci_lower": 0.11144805225171076,
+      "ci_upper": 0.47929244319766307,
+      "p_value": 0.011325854112925998,
+      "significant_at_alpha": true,
+      "note": "p is Holm-adjusted",
+      "decision": "reject H0"
+    },
+    {
+      "test": "3. Sleep as cheap leisure (savings)",
+      "question": "no-savings vs savings",
+      "outcome": "E2 weekend sleep",
+      "estimate": 0.12737171597031782,
+      "ci_lower": -0.05199575907687423,
+      "ci_upper": 0.3067391910175099,
+      "p_value": 0.15091676173086477,
+      "significant_at_alpha": false,
+      "note": "p is Holm-adjusted",
+      "decision": "fail to reject H0"
+    },
+    {
+      "test": "3. Sleep as cheap leisure (savings)",
+      "question": "no-savings vs savings",
+      "outcome": "E3 weekday sleep (control)",
+      "estimate": -0.1679985317543684,
+      "ci_lower": -0.34487146858479695,
+      "ci_upper": 0.008874405076060132,
+      "p_value": 0.12220455578001393,
+      "significant_at_alpha": false,
+      "note": "p is Holm-adjusted",
+      "decision": "fail to reject H0"
+    },
+    {
+      "test": "4. Early riser vs wealth",
+      "question": "P(rich | early) vs P(rich | others)",
+      "outcome": "difference in proportions",
+      "estimate": 0.08622265689937825,
+      "ci_lower": 0.010654838118628551,
+      "ci_upper": 0.16179047568012794,
+      "p_value": 0.02801501217039068,
+      "significant_at_alpha": true,
+      "note": "P(rich|early)=0.424, P(rich|others)=0.337",
+      "decision": "reject H0"
+    }
+  ],
+  "short_sleep_cutoff_hours": 7.0,
+  "early_riser_cutoff_hours": 6.428571428571429
+}

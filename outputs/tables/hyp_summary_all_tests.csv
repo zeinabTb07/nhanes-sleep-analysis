@@ -1,0 +1,7 @@
+﻿test,question,outcome,estimate,ci_lower,ci_upper,p_value,significant_at_alpha,note,decision
+1. Catch-up of short sleepers,short vs rest: mean(weekend - weekday),difference (h),1.4371292005082479,1.2270117201062432,1.6472466809102526,2.901338585208634e-10,True,short sleepers catch up MORE (reject H0),reject H0
+2. ANOVA education (5 levels),equal mean weekday sleep across education,design-based F,2.591471357932268,,,0.0901894902088643,False,classical eta^2 = 0.0146,fail to reject H0
+3. Sleep as cheap leisure (savings),no-savings vs savings,E1 catch-up (weekend - weekday),0.2953702477246869,0.11144805225171076,0.47929244319766307,0.011325854112925998,True,p is Holm-adjusted,reject H0
+3. Sleep as cheap leisure (savings),no-savings vs savings,E2 weekend sleep,0.12737171597031782,-0.05199575907687423,0.3067391910175099,0.15091676173086477,False,p is Holm-adjusted,fail to reject H0
+3. Sleep as cheap leisure (savings),no-savings vs savings,E3 weekday sleep (control),-0.1679985317543684,-0.34487146858479695,0.008874405076060132,0.12220455578001393,False,p is Holm-adjusted,fail to reject H0
+4. Early riser vs wealth,P(rich | early) vs P(rich | others),difference in proportions,0.08622265689937825,0.010654838118628551,0.16179047568012794,0.02801501217039068,True,"P(rich|early)=0.424, P(rich|others)=0.337",reject H0

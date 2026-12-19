@@ -1,0 +1,99 @@
+{
+  "sleep_weekday": [
+    {
+      "parameter": "Weekday sleep",
+      "method": "C. design-based",
+      "estimate": 7.83107217939436,
+      "se": 0.046652219611177485,
+      "ci_lower": 7.731635327104761,
+      "ci_upper": 7.930509031683958,
+      "deff": 1.6566665885974985,
+      "n_eff": 971.2274099534704
+    }
+  ],
+  "sleep_weekend": [
+    {
+      "parameter": "Weekend sleep",
+      "method": "C. design-based",
+      "estimate": 8.661822892735422,
+      "se": 0.053141100737208576,
+      "ci_lower": 8.548555317718552,
+      "ci_upper": 8.775090467752293,
+      "deff": 1.8324534698701769,
+      "n_eff": 878.057765970992
+    }
+  ],
+  "sleep_difference_mean": [
+    {
+      "parameter": "Weekend - weekday",
+      "method": "C. design-based",
+      "estimate": 0.8307507133410619,
+      "se": 0.06569483296941243,
+      "ci_lower": 0.6907254914627824,
+      "ci_upper": 0.9707759352193414,
+      "deff": 2.504401938366046,
+      "n_eff": 642.4687568520908
+    }
+  ],
+  "clock_times": [
+    {
+      "variable": "Bedtime - weekday",
+      "estimate_h": 23.30012972977756,
+      "clock": "23:18",
+      "ci_lower": "23:10",
+      "ci_upper": "23:26",
+      "se_minutes": 3.5351242404043046,
+      "deff": 1.2943190041893557,
+      "n": 1609
+    },
+    {
+      "variable": "Bedtime - weekend",
+      "estimate_h": 24.039806824674635,
+      "clock": "00:02",
+      "ci_lower": "23:54",
+      "ci_upper": "00:11",
+      "se_minutes": 3.9803132760991664,
+      "deff": 2.0419636603666627,
+      "n": 1609
+    },
+    {
+      "variable": "Wake-up - weekday",
+      "estimate_h": 7.190349372338355,
+      "clock": "07:11",
+      "ci_lower": "07:04",
+      "ci_upper": "07:19",
+      "se_minutes": 3.592080634456355,
+      "deff": 1.1508420760648097,
+      "n": 1609
+    },
+    {
+      "variable": "Wake-up - weekend",
+      "estimate_h": 8.741223420443566,
+      "clock": "08:44",
+      "ci_lower": "08:34",
+      "ci_upper": "08:55",
+      "se_minutes": 4.858844468670318,
+      "deff": 2.563415436784948,
+      "n": 1609
+    }
+  ],
+  "sleep_difference_median_bootstrap": {
+    "estimate": 0.5,
+    "bootstrap_se": 0.0744570669747419,
+    "ci_lower_percentile": 0.5,
+    "ci_upper_percentile": 0.75,
+    "ci_lower_t": 0.3412985184329726,
+    "ci_upper_t": 0.6587014815670273,
+    "df": 15.0,
+    "n": 1609
+  },
+  "settings": {
+    "confidence_level": 0.95,
+    "bootstrap_iterations": 1000,
+    "random_state": 42,
+    "income_cuts": [
+      1.3,
+      3.5
+    ]
+  }
+}

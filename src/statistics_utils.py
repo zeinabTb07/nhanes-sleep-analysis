@@ -447,6 +447,442 @@ def survey_proportion(
     return {"samplics_result": estimator.to_dataframe()}
 
 
+# ===========================================================================
+# PHASE 3 ADDITIONS  (paste at the END of src/statistics_utils.py)
+# Design-based (complex-survey) inference with NumPy/SciPy only (no samplics needed).
+#  * df = FULL survey frame (all PSUs/strata kept)
+#  * domain = boolean mask of the analysis subpopulation (always intersected with "outcome not missing")
+#  * variance = Taylor linearization, PSUs within strata; design df = #PSU - #strata (=15 here)
+# ===========================================================================
+from scipy.stats import f as _f_dist
+
+
+def _design_arrays(
+    df: pd.DataFrame, weight_col: str, strata_col: str, psu_col: str
+) -> dict[str, Any]:
+    missing = [c for c in [weight_col, strata_col, psu_col] if c not in df.columns]
+    if missing:
+        raise KeyError(f"Missing design columns: {missing}")
+    w = pd.to_numeric(df[weight_col], errors="coerce").to_numpy(dtype=float)
+    if not np.all(np.isfinite(w)) or np.any(w < 0):
+        raise ValueError("Weights must be finite and non-negative on the FULL design frame.")
+    if df[strata_col].isna().any() or df[psu_col].isna().any():
+        raise ValueError("Strata / PSU must be non-missing on the FULL design frame.")
+    stratum_code, _ = pd.factorize(df[strata_col])
+    key = df[strata_col].astype(str) + "|" + df[psu_col].astype(str)
+    cluster_code, _ = pd.factorize(key)
+    n_strata = int(stratum_code.max() + 1)
+    n_clusters = int(cluster_code.max() + 1)
+    return {
+        "w": w, "stratum": stratum_code, "cluster": cluster_code,
+        "n_strata": n_strata, "n_clusters": n_clusters,
+        "df": n_clusters - n_strata,
+    }
+
+
+def _domain_mask(df: pd.DataFrame, domain: Any) -> np.ndarray:
+    if domain is None:
+        return np.ones(len(df), dtype=bool)
+    if isinstance(domain, pd.Series):
+        d = domain.reindex(df.index)
+    else:
+        arr = np.asarray(domain)
+        if arr.shape[0] != len(df):
+            raise ValueError("domain must have the same length as df.")
+        d = pd.Series(arr, index=df.index)
+    if d.isna().any():
+        raise ValueError("domain contains missing values.")
+    return d.to_numpy(dtype=bool)
+
+
+def _numeric(df: pd.DataFrame, col: str) -> np.ndarray:
+    if col not in df.columns:
+        raise KeyError(col)
+    return pd.to_numeric(df[col], errors="coerce").to_numpy(dtype=float)
+
+
+def _taylor_cov(U: np.ndarray, des: dict[str, Any]) -> np.ndarray:
+    """Covariance of the TOTAL of linearized scores U (n x k) under the stratified PSU design."""
+    U = np.asarray(U, dtype=float)
+    if U.ndim == 1:
+        U = U[:, None]
+    n_cl = des["n_clusters"]
+    totals = np.zeros((n_cl, U.shape[1]))
+    np.add.at(totals, des["cluster"], U)
+    cl_stratum = np.zeros(n_cl, dtype=int)
+    cl_stratum[des["cluster"]] = des["stratum"]
+    cov = np.zeros((U.shape[1], U.shape[1]))
+    for h in np.unique(cl_stratum):
+        Th = totals[cl_stratum == h]
+        m = Th.shape[0]
+        if m < 2:
+            warnings.warn(f"Stratum {h} has a single PSU; it is skipped (lonely PSU).", RuntimeWarning)
+            continue
+        dev = Th - Th.mean(axis=0, keepdims=True)
+        cov += m / (m - 1) * dev.T @ dev
+    return cov
+
+
+def _mean_linearization(y: np.ndarray, w: np.ndarray, d: np.ndarray):
+    ok = d & np.isfinite(y)
+    if ok.sum() == 0:
+        raise ValueError("The analysis domain is empty (no valid observations).")
+    wd = np.where(ok, w, 0.0)
+    y0 = np.where(ok, y, 0.0)
+    den = wd.sum()
+    if den <= 0:
+        raise ValueError("Sum of weights in the domain is zero.")
+    mu = float((wd * y0).sum() / den)
+    u = wd * (y0 - mu) / den
+    return mu, u, ok, float(den)
+
+
+def _t_interval(est: float, se: float, dfree: float, confidence_level: float) -> tuple[float, float, float]:
+    crit = float(stats.t.ppf(1 - (1 - confidence_level) / 2, dfree))
+    return est - crit * se, est + crit * se, crit
+
+
+def design_mean(
+    df: pd.DataFrame,
+    value_col: str,
+    weight_col: str,
+    strata_col: str,
+    psu_col: str,
+    domain: Any = None,
+    confidence_level: float = 0.95,
+) -> dict[str, float]:
+    """
+    Design-based mean of value_col in a domain: weighted point estimate,
+    Taylor-linearized SE, t-based CI with design df, and design effect (deff).
+    deff = Var_design / Var_SRS, where Var_SRS = (weighted descriptive variance) / n.
+    """
+    des = _design_arrays(df, weight_col, strata_col, psu_col)
+    y = _numeric(df, value_col)
+    mu, u, ok, den = _mean_linearization(y, des["w"], _domain_mask(df, domain))
+    var = float(_taylor_cov(u, des)[0, 0])
+    se = float(np.sqrt(var))
+    lo, hi, crit = _t_interval(mu, se, des["df"], confidence_level)
+    n = int(ok.sum())
+    wv = float((des["w"][ok] * (y[ok] - mu) ** 2).sum() / den)
+    var_srs = wv / n
+    deff = var / var_srs if var_srs > 0 else float("nan")
+    return {
+        "estimate": mu, "se": se, "ci_lower": lo, "ci_upper": hi,
+        "df": float(des["df"]), "t_crit": crit,
+        "n": n, "weighted_total": den,
+        "deff": float(deff), "n_eff_design": float(n / deff) if deff > 0 else float("nan"),
+        "variance": var,
+    }
+
+
+def design_proportion(
+    df: pd.DataFrame,
+    indicator_col: str,
+    weight_col: str,
+    strata_col: str,
+    psu_col: str,
+    domain: Any = None,
+    confidence_level: float = 0.95,
+) -> dict[str, float]:
+    """Design-based proportion of a 0/1 indicator (same machinery as design_mean)."""
+    x = _numeric(df, indicator_col)
+    if not np.isin(x[np.isfinite(x)], [0, 1]).all():
+        raise ValueError("indicator_col must be coded 0/1.")
+    return design_mean(df, indicator_col, weight_col, strata_col, psu_col, domain, confidence_level)
+
+
+def design_domain_contrast(
+    df: pd.DataFrame,
+    value_col: str,
+    domain_a: Any,
+    domain_b: Any,
+    weight_col: str,
+    strata_col: str,
+    psu_col: str,
+    confidence_level: float = 0.95,
+    null_difference: float = 0.0,
+) -> dict[str, float]:
+    """
+    Difference of two domain means (a - b) with a design-based SE.
+    Because both domains share PSUs, the covariance between the two means is
+    handled automatically by linearizing the DIFFERENCE (u_a - u_b).
+    Returns two-sided p and the two one-sided p-values (greater / less).
+    """
+    des = _design_arrays(df, weight_col, strata_col, psu_col)
+    y = _numeric(df, value_col)
+    mu_a, u_a, ok_a, _ = _mean_linearization(y, des["w"], _domain_mask(df, domain_a))
+    mu_b, u_b, ok_b, _ = _mean_linearization(y, des["w"], _domain_mask(df, domain_b))
+    diff = mu_a - mu_b
+    var = float(_taylor_cov(u_a - u_b, des)[0, 0])
+    se = float(np.sqrt(var))
+    t = (diff - null_difference) / se if se > 0 else float("nan")
+    dfree = des["df"]
+    lo, hi, crit = _t_interval(diff, se, dfree, confidence_level)
+    return {
+        "mean_a": mu_a, "mean_b": mu_b, "difference_a_minus_b": diff,
+        "se": se, "t_statistic": float(t), "df": float(dfree),
+        "p_value": float(2 * stats.t.sf(abs(t), dfree)),
+        "p_greater": float(stats.t.sf(t, dfree)),   # H1: a > b
+        "p_less": float(stats.t.cdf(t, dfree)),     # H1: a < b
+        "ci_lower": lo, "ci_upper": hi,
+        "n_a": int(ok_a.sum()), "n_b": int(ok_b.sum()),
+    }
+
+
+def design_group_means(
+    df: pd.DataFrame,
+    value_col: str,
+    group_col: str,
+    groups: Sequence[Any],
+    weight_col: str,
+    strata_col: str,
+    psu_col: str,
+    domain: Any = None,
+    confidence_level: float = 0.95,
+) -> pd.DataFrame:
+    """Design-based mean, SE, CI, deff for each group (groups are sub-domains of `domain`)."""
+    base = _domain_mask(df, domain)
+    rows = []
+    for g in groups:
+        dom = base & (df[group_col] == g).to_numpy()
+        r = design_mean(df, value_col, weight_col, strata_col, psu_col, dom, confidence_level)
+        rows.append({"group": g, **r})
+    return pd.DataFrame(rows)
+
+
+def design_wald_equal_means(
+    df: pd.DataFrame,
+    value_col: str,
+    group_col: str,
+    groups: Sequence[Any],
+    weight_col: str,
+    strata_col: str,
+    psu_col: str,
+    domain: Any = None,
+) -> dict[str, float]:
+    """
+    Design-based 'ANOVA' F-test of H0: all group means are equal.
+    Contrasts (mean_k - mean_ref) are tested jointly with a Wald statistic whose
+    covariance comes from the PSU/strata design. The reported F uses the
+    Korn-Graubard / Stata adjusted-Wald correction:
+        F = W * (f - k + 1) / (f * k)  ~  F(k, f - k + 1),  k = #groups - 1, f = design df.
+    """
+    if len(groups) < 2:
+        raise ValueError("Need at least two groups.")
+    des = _design_arrays(df, weight_col, strata_col, psu_col)
+    y = _numeric(df, value_col)
+    base = _domain_mask(df, domain)
+    mus, us = [], []
+    for g in groups:
+        mu, u, _, _ = _mean_linearization(y, des["w"], base & (df[group_col] == g).to_numpy())
+        mus.append(mu)
+        us.append(u)
+    theta = np.array(mus[1:]) - mus[0]
+    U = np.column_stack([us[k] - us[0] for k in range(1, len(groups))])
+    V = _taylor_cov(U, des)
+    k, f = len(groups) - 1, des["df"]
+    if f - k + 1 <= 0:
+        raise ValueError("Not enough design degrees of freedom for this many groups.")
+    W = float(theta @ np.linalg.solve(V, theta))
+    F = W * (f - k + 1) / (f * k)
+    return {
+        "wald_chi2": W, "f_statistic": float(F), "df_num": k, "df_den": f - k + 1,
+        "p_value": float(_f_dist.sf(F, k, f - k + 1)),
+        "p_value_chi2_approx": float(stats.chi2.sf(W, k)),
+        "reference_group": groups[0],
+    }
+
+
+def adjust_pvalues(pvalues: Sequence[float], method: str = "holm") -> np.ndarray:
+    """Multiple-testing adjustment: 'holm', 'bonferroni' or 'bh' (Benjamini-Hochberg FDR)."""
+    p = np.asarray(pvalues, dtype=float)
+    m = len(p)
+    order = np.argsort(p)
+    adj = np.empty(m)
+    if method == "bonferroni":
+        adj = np.minimum(p * m, 1.0)
+    elif method == "holm":
+        run = 0.0
+        for rank, i in enumerate(order):
+            run = max(run, (m - rank) * p[i])
+            adj[i] = min(run, 1.0)
+    elif method == "bh":
+        run = 1.0
+        for rank in range(m - 1, -1, -1):
+            i = order[rank]
+            run = min(run, p[i] * m / (rank + 1))
+            adj[i] = run
+    else:
+        raise ValueError("method must be 'holm', 'bonferroni' or 'bh'.")
+    return adj
+
+
+def design_pairwise_contrasts(
+    df: pd.DataFrame,
+    value_col: str,
+    group_col: str,
+    groups: Sequence[Any],
+    weight_col: str,
+    strata_col: str,
+    psu_col: str,
+    domain: Any = None,
+    adjust: str = "holm",
+    confidence_level: float = 0.95,
+) -> pd.DataFrame:
+    """All pairwise design-based mean differences with multiplicity-adjusted p-values."""
+    base = _domain_mask(df, domain)
+    rows = []
+    for i in range(len(groups)):
+        for j in range(i + 1, len(groups)):
+            a = base & (df[group_col] == groups[i]).to_numpy()
+            b = base & (df[group_col] == groups[j]).to_numpy()
+            r = design_domain_contrast(df, value_col, a, b, weight_col, strata_col, psu_col,
+                                       confidence_level)
+            rows.append({"group_a": groups[i], "group_b": groups[j],
+                         "difference": r["difference_a_minus_b"], "se": r["se"],
+                         "ci_lower": r["ci_lower"], "ci_upper": r["ci_upper"],
+                         "t": r["t_statistic"], "p_raw": r["p_value"]})
+    out = pd.DataFrame(rows)
+    out[f"p_{adjust}"] = adjust_pvalues(out["p_raw"].to_numpy(), adjust)
+    return out
+
+
+def _wquantile_array(x: np.ndarray, w: np.ndarray, q: float) -> float:
+    """Same inverse-CDF weighted quantile as weighted_quantile(), on raw arrays."""
+    keep = w > 0
+    x, w = x[keep], w[keep]
+    order = np.argsort(x, kind="mergesort")
+    xs, ws = x[order], w[order]
+    cdf = (np.cumsum(ws) - 0.5 * ws) / ws.sum()
+    return float(np.interp(q, cdf, xs, left=xs[0], right=xs[-1]))
+
+
+def rao_wu_multipliers(
+    df: pd.DataFrame,
+    weight_col: str,
+    strata_col: str,
+    psu_col: str,
+    iterations: int = 1000,
+    random_state: int = 42,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Rao-Wu rescaled bootstrap multipliers, one per PSU per replicate.
+    In every stratum with m PSUs, m-1 PSUs are drawn WITH replacement; a PSU drawn r times
+    gets multiplier m/(m-1) * r (0 if never drawn). Returns (multipliers[B, n_psu], cluster_code[n]).
+    With 2 PSUs per stratum (NHANES) exactly one PSU per stratum is kept (x2) per replicate.
+    """
+    des = _design_arrays(df, weight_col, strata_col, psu_col)
+    rng = np.random.default_rng(random_state)
+    n_cl = des["n_clusters"]
+    cl_stratum = np.zeros(n_cl, dtype=int)
+    cl_stratum[des["cluster"]] = des["stratum"]
+    M = np.ones((iterations, n_cl))
+    for h in np.unique(cl_stratum):
+        idx = np.where(cl_stratum == h)[0]
+        m = len(idx)
+        if m < 2:
+            continue
+        counts = rng.multinomial(m - 1, np.full(m, 1.0 / m), size=iterations)
+        M[:, idx] = counts * m / (m - 1)
+    return M, des["cluster"]
+
+
+def design_bootstrap_statistic(df, value_col, weight_col, strata_col, psu_col, statistic="median", q=0.5,
+                               domain=None, iterations=1000, random_state=42, confidence_level=0.95):
+    """Rao-Wu bootstrap (PSUs resampled within strata, NOT rows) of a weighted 'mean', 'median' or 'quantile'.
+    Returns estimate, bootstrap SE, percentile CI, t-based CI (design df) and all replicates."""
+    des = _design_arrays(df, weight_col, strata_col, psu_col)
+    y = _numeric(df, value_col)
+    ok = _domain_mask(df, domain) & np.isfinite(y)
+    if ok.sum() < 2:
+        raise ValueError("Too few valid observations in the domain.")
+    if statistic == "mean":
+        func = lambda yy, ww: float(np.average(yy, weights=ww))
+    elif statistic == "median":
+        func = lambda yy, ww: _wquantile_array(yy, ww, 0.5)
+    elif statistic == "quantile":
+        func = lambda yy, ww: _wquantile_array(yy, ww, q)
+    else:
+        raise ValueError("statistic must be 'mean', 'median' or 'quantile'.")
+    M, cluster = rao_wu_multipliers(df, weight_col, strata_col, psu_col, iterations, random_state)
+    y_ok, w_ok, c_ok = y[ok], des["w"][ok], cluster[ok]
+    est = func(y_ok, w_ok)
+    reps = np.array([func(y_ok, w_ok * M[b, c_ok]) for b in range(iterations)])
+    alpha = 1 - confidence_level
+    se = float(np.std(reps, ddof=1))
+    lo_t, hi_t, _ = _t_interval(est, se, des["df"], confidence_level)
+    return {"estimate": float(est), "bootstrap_se": se, "bias": float(reps.mean() - est),
+            "ci_lower_percentile": float(np.quantile(reps, alpha / 2)),
+            "ci_upper_percentile": float(np.quantile(reps, 1 - alpha / 2)),
+            "ci_lower_t": lo_t, "ci_upper_t": hi_t, "df": float(des["df"]), "n": int(ok.sum()),
+            "replicates": reps}
+
+
+def anova_table(
+    df: pd.DataFrame,
+    value_col: str,
+    group_col: str,
+    groups: Sequence[Any] | None = None,
+) -> dict[str, Any]:
+    """
+    Classical (UNWEIGHTED, simple-random-sample) one-way ANOVA table:
+    SS between/within/total, df, MS, F, p, eta^2 and omega^2.
+    """
+    d = df[[value_col, group_col]].copy()
+    d[value_col] = pd.to_numeric(d[value_col], errors="coerce")
+    d = d.dropna()
+    if groups is not None:
+        d = d[d[group_col].isin(groups)]
+    g = d.groupby(group_col)[value_col]
+    n_i, m_i = g.count(), g.mean()
+    grand = d[value_col].mean()
+    N, K = len(d), len(n_i)
+    ssb = float((n_i * (m_i - grand) ** 2).sum())
+    ssw = float(((d[value_col] - d[group_col].map(m_i)) ** 2).sum())
+    sst = ssb + ssw
+    dfb, dfw = K - 1, N - K
+    msb, msw = ssb / dfb, ssw / dfw
+    F = msb / msw
+    table = pd.DataFrame({
+        "source": ["Between groups", "Within groups", "Total"],
+        "ss": [ssb, ssw, sst], "df": [dfb, dfw, N - 1],
+        "ms": [msb, msw, np.nan], "f": [F, np.nan, np.nan],
+        "p_value": [float(_f_dist.sf(F, dfb, dfw)), np.nan, np.nan],
+    })
+    return {"table": table, "eta_squared": ssb / sst,
+            "omega_squared": (ssb - dfb * msw) / (sst + msw), "n": N, "k": K}
+
+
+def anova_assumption_checks(
+    df: pd.DataFrame,
+    value_col: str,
+    group_col: str,
+    groups: Sequence[Any] | None = None,
+    random_state: int = 42,
+) -> dict[str, float]:
+    """
+    Classical ANOVA assumption diagnostics (unweighted): Levene/Brown-Forsythe equal variance,
+    Shapiro-Wilk on residuals (subsampled to 5000), residual skewness/kurtosis, Kruskal-Wallis.
+    """
+    d = df[[value_col, group_col]].copy()
+    d[value_col] = pd.to_numeric(d[value_col], errors="coerce")
+    d = d.dropna()
+    if groups is not None:
+        d = d[d[group_col].isin(groups)]
+    arrays = [g[value_col].to_numpy() for _, g in d.groupby(group_col)]
+    resid = (d[value_col] - d.groupby(group_col)[value_col].transform("mean")).to_numpy()
+    sample = resid if len(resid) <= 5000 else np.random.default_rng(random_state).choice(resid, 5000, replace=False)
+    lev = stats.levene(*arrays, center="median")
+    kw = stats.kruskal(*arrays)
+    return {
+        "levene_stat": float(lev.statistic), "levene_p": float(lev.pvalue),
+        "shapiro_W": float(stats.shapiro(sample).statistic), "shapiro_p": float(stats.shapiro(sample).pvalue),
+        "resid_skewness": float(stats.skew(resid)), "resid_excess_kurtosis": float(stats.kurtosis(resid)),
+        "kruskal_H": float(kw.statistic), "kruskal_p": float(kw.pvalue),
+        "sd_ratio_max_min": float(max(a.std(ddof=1) for a in arrays) / min(a.std(ddof=1) for a in arrays)),
+    }
+
+
 # ---------------------------------------------------------------------------
 # TOOLBOX INDEX — extend this list as the project grows.
 # ---------------------------------------------------------------------------
